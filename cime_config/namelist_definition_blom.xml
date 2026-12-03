@@ -6742,4 +6742,24 @@
     <desc>Duration of the linear hosing ramp from fwf_frac_start to fwf_frac_end [days]. Zero gives a step change at fwf_ramp_start.</desc>
   </entry>
 
+  <entry id="fwf_expected_sv">
+    <type>real</type>
+    <category>hosing</category>
+    <group>hosing</group>
+    <values>
+      <value>-1.0</value>
+    </values>
+    <desc>Expected global volume flux in fwf_file, before applying fwf_scale [Sv]. Required (>= 0) when use_hosing is true. The model stops if the flux applied on the model grid differs from fwf_scale*fwf_expected_sv by more than fwf_expected_tol (relative).</desc>
+  </entry>
+
+  <entry id="fwf_expected_tol">
+    <type>real</type>
+    <category>hosing</category>
+    <group>hosing</group>
+    <values>
+      <value>0.01</value>
+    </values>
+    <desc>Relative tolerance for the check of the applied global hosing flux against fwf_scale*fwf_expected_sv [].</desc>
+  </entry>
+
 </entry_id_pg>

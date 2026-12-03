@@ -40,6 +40,13 @@ module mod_hosing
 ! fraction is 'fwf_frac_start', and after the end of the ramp it is
 ! 'fwf_frac_end'. If 'fwf_ramp_ndays' is zero, the hosing fraction steps from
 ! 'fwf_frac_start' to 'fwf_frac_end' at 'fwf_ramp_start'.
+!
+! As a guard against a wrong or mislabelled 'fwf_file' (e.g. a flux per unit
+! area instead of a volume flux per grid cell), the global volume flux applied
+! on the model grid with hosing fraction one is compared with
+! 'fwf_scale*fwf_expected_sv'. The model stops if the relative difference
+! exceeds 'fwf_expected_tol'. 'fwf_expected_sv' is required when hosing is
+! enabled.
 ! ------------------------------------------------------------------------------
 
    use mod_types, only: r8
@@ -68,7 +75,11 @@ module mod_hosing
       fwf_scale, &    ! Scale factor applied to the freshwater flux [].
       fwf_frac_start, & ! Hosing fraction at start of ramp [].
       fwf_frac_end, & ! Hosing fraction at end of ramp [].
-      fwf_ramp_ndays  ! Duration of ramp [days].
+      fwf_ramp_ndays, & ! Duration of ramp [days].
+      fwf_expected_sv, & ! Expected global volume flux in 'fwf_file', before
+                      ! applying 'fwf_scale' [Sv].
+      fwf_expected_tol ! Relative tolerance for the difference between the
+                      ! applied and the expected global volume flux [].
    integer :: &
       fwf_ramp_start  ! Start date of ramp [yyyymmdd].
 
@@ -108,7 +119,8 @@ contains
       logical :: fexist
 
       namelist /hosing/ use_hosing, fwf_file, fwf_scale, fwf_frac_start, fwf_frac_end, &
-                        fwf_ramp_start, fwf_ramp_ndays
+                        fwf_ramp_start, fwf_ramp_ndays, fwf_expected_sv, &
+                        fwf_expected_tol
 
       ! Set default values.
       use_hosing = .false.
@@ -118,6 +130,8 @@ contains
       fwf_frac_end = 1._r8
       fwf_ramp_start = -1
       fwf_ramp_ndays = 36500._r8
+      fwf_expected_sv = -1._r8
+      fwf_expected_tol = 1.e-2_r8
 
       ! Read namelist 'hosing'.
       if (mnproc == 1) then
@@ -151,6 +165,8 @@ contains
       call xcbcst(fwf_frac_end)
       call xcbcst(fwf_ramp_start)
       call xcbcst(fwf_ramp_ndays)
+      call xcbcst(fwf_expected_sv)
+      call xcbcst(fwf_expected_tol)
 
       nml_read = .true.
 
@@ -197,6 +213,15 @@ contains
          call xcstop('(init_hosing)')
                 stop '(init_hosing)'
       endif
+      if (fwf_expected_sv < 0._r8 .or. fwf_expected_tol <= 0._r8) then
+         if (mnproc == 1) then
+            write (lp, '(2a)') ' init_hosing: use_hosing = .true. requires ', &
+                               'fwf_expected_sv >= 0 (expected global '// &
+                               'flux in fwf_file [Sv]) and fwf_expected_tol > 0!'
+         endif
+         call xcstop('(init_hosing)')
+                stop '(init_hosing)'
+      endif
       ramp_start_date = date_type(fwf_ramp_start/10000, &
                                   mod(fwf_ramp_start, 10000)/100, &
                                   mod(fwf_ramp_start, 100))
@@ -219,6 +244,8 @@ contains
          write (lp, '(a,f8.4)')    '   fwf_frac_end   = ', fwf_frac_end
          write (lp, '(a,i8.8)')    '   fwf_ramp_start = ', fwf_ramp_start
          write (lp, '(a,f12.2)')   '   fwf_ramp_ndays = ', fwf_ramp_ndays
+         write (lp, '(a,f8.4)')    '   fwf_expected_sv  = ', fwf_expected_sv
+         write (lp, '(a,es12.4)')  '   fwf_expected_tol = ', fwf_expected_tol
       endif
 
       call read_hosing_file
@@ -233,7 +260,7 @@ contains
 
       real(r8), dimension(itdm, jtdm) :: tmpg
       real(r8), dimension(1 - nbdy:idm + nbdy, 1 - nbdy:jdm + nbdy) :: vflx
-      real(r8) :: fwftot
+      real(r8) :: fwftot, fwf_expect
       integer :: i, j, errstat, ncid, varid
 
       if (mnproc == 1) then
@@ -328,6 +355,29 @@ contains
             write (lp, '(a)') &
                '          Check that fwf_file has no values on land points.'
          endif
+      endif
+
+      ! Guard: stop if the applied global flux differs from the expected one.
+      ! 'fwf_total' is known on all tasks after 'xcsum', so all tasks take the
+      ! same branch and call 'xcstop' collectively.
+      fwf_expect = fwf_scale*fwf_expected_sv*1.e6_r8
+      if (abs(fwf_total - fwf_expect) > fwf_expected_tol*abs(fwf_expect)) then
+         if (mnproc == 1) then
+            write (lp, '(a)') &
+               ' read_hosing_file: ERROR: applied hosing differs from the '// &
+               'expected value!'
+            write (lp, '(a,es12.4,a)') &
+               '   applied  (fwf_scale*sum on model grid) = ', fwf_total, &
+               ' m3 s-1'
+            write (lp, '(a,es12.4,a)') &
+               '   expected (fwf_scale*fwf_expected_sv)   = ', fwf_expect, &
+               ' m3 s-1'
+            write (lp, '(a)') &
+               '   Check that fwf_mask in fwf_file is a volume flux per '// &
+               'grid cell [m3 s-1], and check fwf_expected_sv.'
+         endif
+         call xcstop('(read_hosing_file)')
+                stop '(read_hosing_file)'
       endif
 
       if (csdiag) then
